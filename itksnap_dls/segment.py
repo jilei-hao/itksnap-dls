@@ -34,7 +34,14 @@ def config_hf_backend():
     elif hasattr(hf, 'set_client_factory'):
         import httpx
         print(f'Configuring Huggingface HTTP client, verify={global_config.https_verify}')
-        hf.set_client_factory(lambda : httpx.Client(verify=global_config.https_verify))
+        # Workaround for huggingface_hub 1.7.1 bug that causes a RuntimeError on SSL/connect
+        # errors: the retry loop captures the client once, then closes it on failure and retries
+        # with the now-closed client. Overriding close() keeps the client alive so retries
+        # succeed instead of crashing.
+        class _PersistentHTTPXClient(httpx.Client):
+            def close(self):
+                pass
+        hf.set_client_factory(lambda: _PersistentHTTPXClient(verify=global_config.https_verify))
     if not global_config.https_verify:
         urllib3.disable_warnings()
         print('*** Warning: HTTPS verification is disabled! ***')

@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 import SimpleITK as sitk
 
-from itksnap_dls.session import session_manager
+from itksnap_dls.modules.segmentation.session import session_manager
 
 from .conftest import decode_result, post_upload
 

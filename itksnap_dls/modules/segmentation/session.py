@@ -1,10 +1,10 @@
-import torch
 import uuid
 
-PREPARED_SESSION_ID="prepared_session_id"
+PREPARED_SESSION_ID = "prepared_session_id"
+
 
 class SessionManager:
-    
+
     def __init__(self):
         self.sessions = {}
 
@@ -21,5 +21,6 @@ class SessionManager:
             del self.sessions[session_id]
             return True
         return False
+
 
 session_manager = SessionManager()  # Singleton instance

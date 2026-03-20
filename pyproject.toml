@@ -42,6 +42,7 @@ testpaths = ["tests"]
 markers = [
     "integration_nni: tests requiring a real nnInteractive model (slow, needs HF download)",
     "integration_sam2: tests requiring a real SAM2 model (slow, needs HF download)",
+    "integration_segflow4d: tests requiring segflow4d (slow, needs registration backends)",
 ]
 
 [tool.setuptools]

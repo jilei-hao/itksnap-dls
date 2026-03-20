@@ -23,7 +23,7 @@ import torch
 from fastapi.testclient import TestClient
 
 from itksnap_dls.server import app
-from itksnap_dls.session import session_manager
+from itksnap_dls.modules.segmentation.session import session_manager
 
 TEST_DATA_DIR = Path(__file__).parent / "test_data"
 
@@ -100,7 +100,8 @@ def mri_slice_2d(mri_image: sitk.Image) -> sitk.Image:
 @pytest.fixture(scope="session")
 def nni_wrapper():
     """Real nnInteractive model wrapper — requires HuggingFace download."""
-    from itksnap_dls.segment import nnInteractiveWrapper, SegmentServerConfig
+    from itksnap_dls.modules.segmentation.models import nnInteractiveWrapper
+    from itksnap_dls.common.image_utils import SegmentServerConfig
 
     config = SegmentServerConfig()
     config.device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -113,7 +114,8 @@ def nni_wrapper():
 @pytest.fixture(scope="session")
 def sam2_wrapper():
     """Real SAM2 model wrapper — requires HuggingFace download."""
-    from itksnap_dls.segment import SAM2Wrapper, SegmentServerConfig
+    from itksnap_dls.modules.segmentation.models import SAM2Wrapper
+    from itksnap_dls.common.image_utils import SegmentServerConfig
 
     config = SegmentServerConfig()
     config.device = "cuda" if torch.cuda.is_available() else "cpu"

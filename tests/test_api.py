@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 import SimpleITK as sitk
 
-from itksnap_dls.session import session_manager
+from itksnap_dls.modules.segmentation.session import session_manager
 
 from .conftest import decode_result, make_upload_payload, post_upload
 
@@ -57,7 +57,7 @@ def test_list_models(client):
 # ---------------------------------------------------------------------------
 
 def test_start_end_session(client, mock_seg):
-    with patch("itksnap_dls.server.instantiate_model_wrapper", return_value=mock_seg):
+    with patch("itksnap_dls.modules.segmentation.router.instantiate_model_wrapper", return_value=mock_seg):
         response = client.get("/v2/start_session/nnInteractive")
     assert response.status_code == 200
     session_id = response.json().get("session_id")

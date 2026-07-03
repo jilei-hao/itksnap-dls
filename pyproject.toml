@@ -32,5 +32,20 @@ Homepage = "https://github.com/pyushkevich/itksnap"
 requires = ["setuptools"]
 build-backend = "setuptools.build_meta"
 
+[project.optional-dependencies]
+test = [
+    "pytest>=8.0",
+    "httpx",
+    "transformers",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "integration_nni: tests requiring a real nnInteractive model (slow, needs HF download)",
+    "integration_sam2: tests requiring a real SAM2 model (slow, needs HF download)",
+    "integration_segflow4d: tests requiring segflow4d (slow, needs registration backends)",
+]
+
 [tool.setuptools]
 packages = ["itksnap_dls" ]

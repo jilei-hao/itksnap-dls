@@ -1,6 +1,8 @@
 import torch
 import SimpleITK as sitk
 import os
+import time
+import tempfile
 import json
 import numpy as np
 import huggingface_hub as hf
@@ -20,8 +22,21 @@ class ModelWrapper:
     # Supported interaction types
     INTERACTIONS: list[str] = []
 
+    # Whether the model performs fully-automatic (prompt-free) segmentation via
+    # run(). Interactive models leave this False and implement add_*_interaction().
+    AUTOMATIC: bool = False
+
     def __init__(self):
         pass
+
+    def run(self, options: dict | None = None):
+        """Perform fully-automatic segmentation of the image set via set_image().
+
+        Only meaningful for models with AUTOMATIC = True. `options` carries
+        model-specific parameters (e.g. task, fast, roi_subset). Populates the
+        result retrievable via get_result().
+        """
+        raise NotImplementedError(f"{self.ID} does not support automatic segmentation")
 
 
 class nnInteractiveWrapper(ModelWrapper):
@@ -190,16 +205,107 @@ class SAM2Wrapper(ModelWrapper):
         return mask_itk
 
 
+class TotalSegmentatorWrapper(ModelWrapper):
+    """Fully-automatic whole-body segmentation via TotalSegmentator (nnU-Net based).
+
+    Unlike the interactive wrappers (nnInteractive, SAM2), this model takes no
+    prompts: set_image() then run() produces a MULTI-LABEL segmentation whose
+    label ids follow TotalSegmentator's class_map for the chosen task.
+
+    License note: the default 'total' (CT) and 'total_mr' (MR) tasks ship
+    Apache-2.0 weights (commercial redistribution OK). Several TotalSegmentator
+    subtasks (e.g. tissue_types, coronary_arteries, brain_structures) carry
+    non-commercial weights -- do not expose those without checking the license.
+    """
+
+    # Model descriptor
+    ID = "TotalSegmentator"
+    DIMENSIONS = 3
+    CHANNELS = [1]
+    INTERACTIONS = []          # no interactive prompts
+    AUTOMATIC = True
+
+    # Default task; Apache-2.0 weights. Use "total_mr" for MRI.
+    DEFAULT_TASK = "total"
+
+    def __init__(self, config: SegmentServerConfig = global_config):
+        super().__init__()
+        self.config = config
+        self.input_image = None
+        self.result_image = None
+
+        # TotalSegmentator uses "gpu"/"cpu"/"mps"; map our "cuda"/"cpu"/"mps".
+        self.ts_device = {"cuda": "gpu"}.get(config.device, config.device)
+
+        # Weights auto-download to ~/.totalsegmentator on first run(); nothing to
+        # load eagerly. The totalsegmentator package is imported lazily in run()
+        # so the server does not require it unless this model is actually used.
+
+    def set_image(self, sitk_image: sitk.Image):
+        self.input_image = sitk_image
+        self.result_image = None
+
+    def run(self, options: dict | None = None) -> sitk.Image:
+        if self.input_image is None:
+            raise RuntimeError("set_image() must be called before run()")
+
+        options = options or {}
+        task = options.get("task", self.DEFAULT_TASK)
+        fast = bool(options.get("fast", True))      # 3mm; snappy for demos
+        roi_subset = options.get("roi_subset")      # optional list[str]
+
+        # Lazy import: only require TotalSegmentator when actually running it.
+        from totalsegmentator.python_api import totalsegmentator
+
+        # Round-trip through NIfTI temp files: TotalSegmentator reads/writes NIfTI
+        # and preserves image geometry, avoiding fragile in-memory
+        # SimpleITK<->nibabel affine conversion. With ml=True the output is a
+        # single multi-label image.
+        with tempfile.TemporaryDirectory(prefix="totalseg_") as tmp:
+            in_path = os.path.join(tmp, "input.nii.gz")
+            out_path = os.path.join(tmp, "segmentation.nii.gz")
+            sitk.WriteImage(self.input_image, in_path)
+
+            t0 = time.perf_counter()
+            totalsegmentator(
+                in_path, out_path,
+                ml=True,
+                fast=fast,
+                task=task,
+                roi_subset=roi_subset,
+                device=self.ts_device,
+                quiet=True,
+            )
+            print(f'TotalSegmentator ({task}, fast={fast}) done in '
+                  f'{time.perf_counter() - t0:0.1f}s')
+
+            self.result_image = sitk.ReadImage(out_path)
+
+        return self.result_image
+
+    def get_result(self) -> sitk.Image:
+        if self.result_image is None:
+            raise RuntimeError("run() must be called before get_result()")
+        return self.result_image
+
+    @classmethod
+    def get_label_map(cls, task: str = "total") -> dict:
+        """Return the {label_id: anatomy_name} map for a TotalSegmentator task."""
+        from totalsegmentator.map_to_binary import class_map
+        return class_map.get(task, {})
+
+
 def get_model_listing():
     """Return a list of available models and their capabilities."""
-    models = [nnInteractiveWrapper, SAM2Wrapper]
+    models = [nnInteractiveWrapper, SAM2Wrapper, TotalSegmentatorWrapper]
     model_list = []
     for model in models:
         model_info = {
             "id": model.ID,
             "channels": model.CHANNELS,
             "dimensions": model.DIMENSIONS,
-            "interactions": model.INTERACTIONS
+            "interactions": model.INTERACTIONS,
+            "automatic": model.AUTOMATIC
         }
         model_list.append(model_info)
     return model_list
@@ -211,5 +317,7 @@ def instantiate_model_wrapper(repo_id: str, config: SegmentServerConfig = global
         return nnInteractiveWrapper(config)
     elif repo_id == SAM2Wrapper.ID:
         return SAM2Wrapper(config)
+    elif repo_id == TotalSegmentatorWrapper.ID:
+        return TotalSegmentatorWrapper(config)
     else:
         raise ValueError(f"Unknown model repo ID: {repo_id}")

@@ -38,6 +38,9 @@ test = [
     "httpx",
     "transformers",
 ]
+totalseg = [
+    "TotalSegmentator",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

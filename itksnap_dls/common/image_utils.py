@@ -102,3 +102,16 @@ def encode_seg_result(sitk_image: sitk.Image) -> str:
     arr = np.where(sitk.GetArrayFromImage(sitk_image) > 0, 1, 0).astype(np.int8)
     arr_gz = gzip.compress(arr.tobytes())
     return base64.b64encode(arr_gz)
+
+
+def encode_label_result(sitk_image: sitk.Image, dtype=np.int16) -> str:
+    """Encode a MULTI-LABEL segmentation as base64(gzip(<dtype> binary)).
+
+    Unlike encode_seg_result (which binarizes to int8 for single-object
+    interactive masks), this preserves distinct label values -- required for
+    automatic multi-label output such as TotalSegmentator. The client reshapes
+    using the dimensions of the image it uploaded; the endpoint reports dtype.
+    """
+    arr = sitk.GetArrayFromImage(sitk_image).astype(dtype)
+    arr_gz = gzip.compress(arr.tobytes())
+    return base64.b64encode(arr_gz)

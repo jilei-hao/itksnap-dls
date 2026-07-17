@@ -4,9 +4,9 @@ import SimpleITK as sitk
 import numpy as np
 
 from fastapi import APIRouter, UploadFile, File, Form, Query
-from .models import instantiate_model_wrapper, nnInteractiveWrapper
+from .models import instantiate_model_wrapper, nnInteractiveWrapper, TotalSegmentatorWrapper
 from .session import session_manager
-from itksnap_dls.common.image_utils import read_sitk_image, encode_seg_result
+from itksnap_dls.common.image_utils import read_sitk_image, encode_seg_result, encode_label_result
 
 router = APIRouter(tags=["segmentation"])
 
@@ -50,6 +50,57 @@ async def upload_raw(session_id: str, file: UploadFile = File(...), metadata: st
 
     print(f'Image received\n  t[decode] = {t1-t0:0.6f}\n  t[set_image] = {t2-t1:0.6f}')
     return {"message": "NIFTI file uploaded and stored in GPU memory"}
+
+
+@router.get("/v2/run_automatic/{session_id}")
+def run_automatic(session_id: str, task: str | None = None, fast: bool = True):
+    """Run fully-automatic segmentation for an AUTOMATIC model (e.g. TotalSegmentator).
+
+    Returns a MULTI-LABEL result: base64(gzip(int16)) preserving label ids, plus
+    the {label_id: name} map for the task so the client can build a label table.
+
+    Note: whole-body models take ~30s (fast/3mm) to several minutes (full-res)
+    per volume. This synchronous endpoint suits fast-mode / demo use; full-res
+    or batch runs should move to an async job (see the propagation module's
+    start_job/status/result pattern).
+    """
+    seg = session_manager.get_session(session_id)
+    if seg is None:
+        return {"error": "Invalid session"}
+    if not getattr(seg, "AUTOMATIC", False):
+        return {"error": f"Model '{getattr(seg, 'ID', '?')}' does not support automatic segmentation"}
+
+    options = {"fast": fast}
+    if task is not None:
+        options["task"] = task
+
+    t0 = time.perf_counter()
+    seg.run(options)
+    t1 = time.perf_counter()
+
+    result_b64 = encode_label_result(seg.get_result())
+    t2 = time.perf_counter()
+
+    print(f'run_automatic timing:\n  t[model] = {t1-t0:.3f}\n  t[encode] = {t2-t1:.3f}')
+
+    resolved_task = options.get("task", getattr(seg, "DEFAULT_TASK", None))
+    labels = {}
+    if hasattr(seg, "get_label_map"):
+        try:
+            labels = seg.get_label_map(resolved_task)
+        except Exception as e:
+            print(f'Could not load label map for task {resolved_task}: {e}')
+
+    return {"status": "success", "result": result_b64, "dtype": "int16", "labels": labels}
+
+
+@router.get("/v2/models/{model_id}/labels")
+def get_model_labels(model_id: str, task: str | None = None):
+    """Return the {label_id: name} map for an automatic model's task (no inference)."""
+    if model_id != TotalSegmentatorWrapper.ID:
+        return {"error": f"Model '{model_id}' has no automatic label map"}
+    t = task or TotalSegmentatorWrapper.DEFAULT_TASK
+    return {"model": model_id, "task": t, "labels": TotalSegmentatorWrapper.get_label_map(t)}
 
 
 @router.get("/v2/process_point_interaction/{session_id}")
